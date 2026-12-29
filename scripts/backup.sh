@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Backup PostgreSQL database and private exit-interview storage (recordings, transcripts, PDF reports).
+# Backup MySQL database and private exit-interview storage (recordings, transcripts, PDF reports).
 set -euo pipefail
 
 BACKUP_ROOT="${BACKUP_ROOT:-/var/backups/exit-interview}"
@@ -17,8 +17,17 @@ fi
 
 mkdir -p "${DEST}"
 
-echo "[1/3] Dumping PostgreSQL database..."
-pg_dump --format=custom --no-owner --file="${DEST}/exit_interviews.dump" "${DATABASE_URL}"
+echo "[1/3] Dumping MySQL database..."
+MYSQL_HOST="${MYSQL_HOST:-127.0.0.1}"
+MYSQL_PORT="${MYSQL_PORT:-3306}"
+MYSQL_USER="${MYSQL_USER:-exit_user}"
+MYSQL_DATABASE="${MYSQL_DATABASE:-exit_interviews}"
+MYSQL_PWD="${MYSQL_PASSWORD:-}" mysqldump \
+  --single-transaction \
+  --routines \
+  --triggers \
+  -h "${MYSQL_HOST}" -P "${MYSQL_PORT}" -u "${MYSQL_USER}" "${MYSQL_DATABASE}" \
+  > "${DEST}/exit_interviews.sql"
 
 echo "[2/3] Archiving storage directory..."
 tar -czf "${DEST}/storage.tar.gz" -C "${APP_ROOT}" storage

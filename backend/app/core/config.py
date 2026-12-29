@@ -39,7 +39,9 @@ class Settings(BaseSettings):
     TEAM_INTAKE_API_KEY: str | None = None
     MAX_AUDIO_UPLOAD_MB: int = 250
 
-    DATABASE_URL: str = f"sqlite:///{(BACKEND_DIR / 'exit_interviews.db').as_posix()}"
+    DATABASE_URL: str = (
+        "mysql+pymysql://exit_user:change_me@127.0.0.1:3306/exit_interviews?charset=utf8mb4"
+    )
 
     REDIS_URL: str = "redis://localhost:6379/0"
     CELERY_BROKER_URL: str = "redis://localhost:6379/0"

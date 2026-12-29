@@ -294,3 +294,20 @@ def test_settings_parses_comma_and_json_allowed_origins_from_dotenv(tmp_path) ->
     s_json = Settings(_env_file=str(env_json))
     assert s_json.ALLOWED_ORIGINS == ["https://exit.company.com"]
 
+
+def test_mysql_engine_dialect_and_default_database_url(tmp_path) -> None:
+    from app.core.config import Settings
+    from app.database.session import build_engine
+
+    blank_env = tmp_path / "blank.env"
+    blank_env.write_text("", encoding="utf-8")
+    settings = Settings(_env_file=str(blank_env))
+    assert settings.DATABASE_URL.startswith("mysql+pymysql://")
+
+    mysql_engine = build_engine("mysql+pymysql://exit_user:secret@127.0.0.1:3306/exit_interviews?charset=utf8mb4")
+    try:
+        assert mysql_engine.dialect.name == "mysql"
+        assert mysql_engine.dialect.driver == "pymysql"
+    finally:
+        mysql_engine.dispose()
+

@@ -8,14 +8,14 @@ echo "[1/6] Installing system prerequisites..."
 sudo apt-get update
 sudo apt-get install -y \
   python3.10 python3.10-venv python3-pip \
-  postgresql postgresql-contrib \
+  mysql-server \
   redis-server \
   ffmpeg \
   nginx certbot python3-certbot-nginx \
   curl git
 
-echo "[2/6] Enabling PostgreSQL and Redis..."
-sudo systemctl enable --now postgresql redis-server
+echo "[2/6] Enabling MySQL and Redis..."
+sudo systemctl enable --now mysql redis-server
 
 echo "[3/6] Installing Ollama and pulling local Qwen3 model..."
 if ! command -v ollama >/dev/null 2>&1; then

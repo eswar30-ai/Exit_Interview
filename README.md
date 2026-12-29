@@ -104,16 +104,17 @@ Run `scripts/clean_for_deployment.ps1` (Windows) or `scripts/clean_for_deploymen
 
 ---
 
-## Quick Start (Windows / Local Development)
+## Quick Start (Windows / Local MySQL Setup)
 
-1. Copy `backend/.env.example` to `backend/.env`. For local SQLite testing without PostgreSQL, set:
+1. Ensure MySQL 8 is running (`MySQL80` service on Windows) and configure `backend/.env`:
    ```ini
-   DATABASE_URL=sqlite:///./exit_interviews.db
+   DATABASE_URL=mysql+pymysql://<mysql_user>:<mysql_password>@127.0.0.1:3306/exit_interviews?charset=utf8mb4
    TEAM_INTAKE_API_KEY=replace-with-a-strong-random-key
    OLLAMA_BASE_URL=http://127.0.0.1:11434
    OLLAMA_MODEL=qwen3:14b
    ```
-2. Run migrations and start FastAPI:
+   *(If the user's MySQL password contains special characters like `@`, `#`, `:`, URL-encode them in `DATABASE_URL`.)*
+2. Create the database schema (auto-created if the MySQL user has `CREATE` privilege) and run migrations:
    ```powershell
    cd "D:\eit interview\backend"
    .\.venv\Scripts\Activate.ps1
@@ -130,7 +131,7 @@ Run `scripts/clean_for_deployment.ps1` (Windows) or `scripts/clean_for_deploymen
 
 ## Ubuntu Linux Production Deployment
 
-1. **Bootstrap system packages, PostgreSQL, Redis, FFmpeg, Ollama (`qwen3:14b`)**: run `scripts/setup_ubuntu.sh` and create the `exit_interviews` PostgreSQL database/user.
+1. **Bootstrap system packages, MySQL, Redis, FFmpeg, Ollama (`qwen3:14b`)**: run `scripts/setup_ubuntu.sh` and create the `exit_interviews` MySQL database/user (`CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`).
 2. **Install local GPU AI packages** into `backend/.venv` as needed:
    - `faster-whisper` (MIT, default)
    - `ai4bharat/indic-conformer-600m-multilingual` (MIT, 22 Indian languages)

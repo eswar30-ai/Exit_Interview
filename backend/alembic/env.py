@@ -9,6 +9,7 @@ from sqlalchemy import engine_from_config, pool
 
 from app.core.config import get_settings
 from app.database.base import Base
+from app.database.session import ensure_mysql_database_exists
 import app.models  # noqa: F401 - register all ORM models
 
 config = context.config
@@ -39,8 +40,10 @@ def run_migrations_offline() -> None:
 
 def run_migrations_online() -> None:
     """Run migrations in online mode."""
+    db_url = get_url()
+    ensure_mysql_database_exists(db_url)
     section = config.get_section(config.config_ini_section, {})
-    section["sqlalchemy.url"] = get_url()
+    section["sqlalchemy.url"] = db_url
     connectable = engine_from_config(
         section,
         prefix="sqlalchemy.",
@@ -52,7 +55,7 @@ def run_migrations_online() -> None:
             connection=connection,
             target_metadata=target_metadata,
             compare_type=True,
-            render_as_batch=get_url().startswith("sqlite"),
+            render_as_batch=db_url.startswith("sqlite"),
         )
         with context.begin_transaction():
             context.run_migrations()

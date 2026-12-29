@@ -1,6 +1,6 @@
 [Unit]
 Description=Exit Interview Platform - Celery GPU Serial Worker (16 GB VRAM)
-After=network.target postgresql.service redis-server.service ollama.service
+After=network.target mysql.service redis-server.service ollama.service
 
 [Service]
 Type=simple

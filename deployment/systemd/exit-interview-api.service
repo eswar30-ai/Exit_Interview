@@ -1,6 +1,6 @@
 [Unit]
 Description=Exit Interview Platform - FastAPI Backend
-After=network.target postgresql.service redis-server.service
+After=network.target mysql.service redis-server.service
 
 [Service]
 Type=simple
