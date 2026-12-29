@@ -1,0 +1,18 @@
+[Unit]
+Description=Exit Interview Platform - Celery Beat Retention Scheduler
+After=network.target redis-server.service
+
+[Service]
+Type=simple
+User=exitapp
+Group=exitapp
+WorkingDirectory=/opt/exit-interview-platform/backend
+EnvironmentFile=/opt/exit-interview-platform/backend/.env
+ExecStart=/opt/exit-interview-platform/backend/.venv/bin/celery -A app.workers.celery_app:celery_app beat --loglevel=info
+Restart=always
+RestartSec=10
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

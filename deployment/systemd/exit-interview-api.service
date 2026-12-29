@@ -1,0 +1,18 @@
+[Unit]
+Description=Exit Interview Platform - FastAPI Backend
+After=network.target postgresql.service redis-server.service
+
+[Service]
+Type=simple
+User=exitapp
+Group=exitapp
+WorkingDirectory=/opt/exit-interview-platform/backend
+EnvironmentFile=/opt/exit-interview-platform/backend/.env
+ExecStart=/opt/exit-interview-platform/backend/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 2
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
