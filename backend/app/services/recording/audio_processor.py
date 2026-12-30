@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import math
+import re
 import subprocess
 import wave
 from dataclasses import dataclass
@@ -33,6 +34,30 @@ class AudioChunk:
     start_offset_sec: float
     end_offset_sec: float
     duration_sec: float
+
+
+_HHMMSS_RE = re.compile(r"^\s*(\d+):(\d{1,2}):(\d{1,2}(?:\.\d+)?)\s*$")
+_FFMPEG_TIME_RE = re.compile(r"time=(\d+):(\d{2}):(\d{2}(?:\.\d+)?)")
+
+
+def _parse_duration_value(raw: object) -> float | None:
+    """Parse seconds from float strings or `HH:MM:SS(.ms)` tag strings."""
+    if raw is None:
+        return None
+    text = str(raw).strip()
+    if not text or text.upper() == "N/A":
+        return None
+    try:
+        val = float(text)
+        return val if math.isfinite(val) and val > 0 else None
+    except ValueError:
+        pass
+    match = _HHMMSS_RE.match(text)
+    if match:
+        hours, mins, secs = float(match.group(1)), float(match.group(2)), float(match.group(3))
+        total = hours * 3600.0 + mins * 60.0 + secs
+        return total if math.isfinite(total) and total > 0 else None
+    return None
 
 
 class FFmpegAudioProcessor:
@@ -110,11 +135,27 @@ class FFmpegAudioProcessor:
 
         fmt = info.get("format") or {}
         primary = audio_streams[0]
-        raw_duration = fmt.get("duration") or primary.get("duration")
-        try:
-            duration = float(raw_duration)
-        except (TypeError, ValueError) as exc:
-            raise AudioProcessingError("Unable to determine valid audio duration.") from exc
+        primary_tags = primary.get("tags") or {}
+        fmt_tags = fmt.get("tags") or {}
+
+        duration: float | None = None
+        for candidate in (
+            fmt.get("duration"),
+            primary.get("duration"),
+            primary_tags.get("DURATION"),
+            primary_tags.get("duration"),
+            fmt_tags.get("DURATION"),
+            fmt_tags.get("duration"),
+        ):
+            duration = _parse_duration_value(candidate)
+            if duration is not None:
+                break
+
+        if duration is None:
+            duration = self._probe_duration_via_ffmpeg(source_path)
+
+        if duration is None:
+            raise AudioProcessingError("Unable to determine valid audio duration.")
 
         if not math.isfinite(duration) or duration <= 0.05:
             raise AudioProcessingError("Audio recording duration is empty or too short.")
@@ -123,12 +164,42 @@ class FFmpegAudioProcessor:
         channels = int(primary.get("channels") or 1)
         codec_name = str(primary.get("codec_name") or "unknown")
         return AudioMetadata(
-            duration_seconds=duration,
+            duration_seconds=round(duration, 3),
             sample_rate=sample_rate,
             channels=channels,
             codec_name=codec_name,
             file_size_bytes=size_bytes,
         )
+
+    def _probe_duration_via_ffmpeg(self, source_path: Path) -> float | None:
+        """Decode audio stream to null sink to measure exact duration for headerless containers."""
+        try:
+            proc = self._run(
+                [
+                    self.ffmpeg_bin,
+                    "-hide_banner",
+                    "-nostdin",
+                    "-stats",
+                    "-v",
+                    "warning",
+                    "-i",
+                    str(source_path),
+                    "-vn",
+                    "-f",
+                    "null",
+                    "-",
+                ]
+            )
+        except AudioProcessingError:
+            return None
+
+        combined = f"{proc.stderr}\n{proc.stdout}"
+        matches = _FFMPEG_TIME_RE.findall(combined)
+        if not matches:
+            return None
+        h, m, s = matches[-1]
+        total = float(h) * 3600.0 + float(m) * 60.0 + float(s)
+        return total if math.isfinite(total) and total > 0 else None
 
     def _probe_python_fallback(self, source_path: Path, size_bytes: int) -> AudioMetadata:
         """Probe audio using PyAV (`av`) or `wave` when ffprobe binary is not on PATH."""

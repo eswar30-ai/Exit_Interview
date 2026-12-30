@@ -140,6 +140,50 @@ def test_ffmpeg_processor_chunking_and_corrupt_audio_handling(client: TestClient
         except AudioProcessingError as exc:
             assert "video stream" in str(exc).lower()
 
+    # Headerless WebM/Ogg stream: ffprobe lacks format/stream duration ("N/A"), recovers via tags or ffmpeg decode
+    streamed_webm = tmp_path / "streamed.webm"
+    streamed_webm.write_bytes(b"fake-webm-opus")
+    ffprobe_tag_json = json.dumps(
+        {
+            "streams": [
+                {
+                    "codec_type": "audio",
+                    "codec_name": "opus",
+                    "sample_rate": "48000",
+                    "channels": 1,
+                    "duration": "N/A",
+                    "tags": {"DURATION": "00:01:05.250000000"},
+                }
+            ],
+            "format": {"duration": "N/A"},
+        }
+    )
+    with patch("app.services.recording.audio_processor.subprocess.run") as mock_run:
+        mock_run.return_value = subprocess.CompletedProcess(["ffprobe"], 0, stdout=ffprobe_tag_json, stderr="")
+        meta_tag = proc.probe_audio(streamed_webm)
+    assert meta_tag.duration_seconds == 65.25
+
+    ffprobe_no_dur_json = json.dumps(
+        {
+            "streams": [{"codec_type": "audio", "codec_name": "opus", "sample_rate": "48000", "channels": 1}],
+            "format": {},
+        }
+    )
+    with patch(
+        "app.services.recording.audio_processor.subprocess.run",
+        side_effect=[
+            subprocess.CompletedProcess(["ffprobe"], 0, stdout=ffprobe_no_dur_json, stderr=""),
+            subprocess.CompletedProcess(
+                ["ffmpeg"],
+                0,
+                stdout="",
+                stderr="size=N/A time=00:00:12.50 bitrate=N/A speed=120x\n",
+            ),
+        ],
+    ):
+        meta_dec = proc.probe_audio(streamed_webm)
+    assert meta_dec.duration_seconds == 12.5
+
     wav_src = tmp_path / "long_16k_mono.wav"
     _create_dummy_wav(wav_src, duration_sec=0.5)
     with patch("app.services.recording.audio_processor.subprocess.run") as mock_run:
