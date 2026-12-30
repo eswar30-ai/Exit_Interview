@@ -29,6 +29,16 @@ class TranslationError(RuntimeError):
     """Raised when IndicTrans2 translation cannot execute or fails."""
 
 
+def _ensure_transformers_compat() -> None:
+    """Restore `PreTrainedTokenizerBase` on `transformers.tokenization_utils` for transformers 5.x."""
+    import transformers.tokenization_utils as tu
+
+    if not hasattr(tu, "PreTrainedTokenizerBase"):
+        from transformers.tokenization_utils_base import PreTrainedTokenizerBase
+
+        tu.PreTrainedTokenizerBase = PreTrainedTokenizerBase
+
+
 class IndicTrans2Service:
     """Local `ai4bharat/indictrans2-indic-en-1B` translator with strict GPU unload."""
 
@@ -57,6 +67,8 @@ class IndicTrans2Service:
             raise TranslationError(
                 "IndicTrans2 requires `transformers`, `torch`, and `IndicTransToolkit`."
             )
+
+        _ensure_transformers_compat()
 
         import torch
         from IndicTransToolkit import IndicProcessor

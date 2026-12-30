@@ -544,4 +544,132 @@ def test_voice_embedding_diarizer_and_bulk_speaker_assign(client: TestClient, tm
     assert [s["speaker_label"] for s in tr.json()["segments"]] == ["HR", "EMPLOYEE"]
 
 
+def test_indictrans2_transformers5_compat_and_nonfatal_translation_failure(
+    client: TestClient, monkeypatch
+) -> None:
+    import json
+
+    import httpx
+    import transformers.tokenization_utils as tu
+    from app.services.summarization.ollama_summarizer import OllamaSummarizer
+    from app.services.translation.indictrans2_service import _ensure_transformers_compat
+
+    # 1. Compat shim must restore PreTrainedTokenizerBase onto transformers.tokenization_utils
+    had_attr = hasattr(tu, "PreTrainedTokenizerBase")
+    orig_attr = getattr(tu, "PreTrainedTokenizerBase", None)
+    if had_attr:
+        monkeypatch.delattr(tu, "PreTrainedTokenizerBase")
+    _ensure_transformers_compat()
+    assert hasattr(tu, "PreTrainedTokenizerBase")
+    if had_attr:
+        setattr(tu, "PreTrainedTokenizerBase", orig_attr)
+
+    # 2. If translation still raises ImportError/RuntimeError, transcript + Qwen summary must still finish
+    hr_token = _login(client, "hr@company.com", "HrPass!12345")
+    hr_headers = _headers(hr_token)
+    monkeypatch.setattr(
+        "app.api.intake.process_interview_recording_task.delay",
+        lambda interview_id: SimpleNamespace(id="task-trans-fallback"),
+    )
+    upload = client.post(
+        "/api/intake/audio",
+        headers=hr_headers,
+        files={"audio_file": ("te_fallback.wav", _make_wav_bytes(), "audio/wav")},
+        data={"employee_code": "EMP-TF5", "language": "te", "translate_to_english": "true"},
+    )
+    assert upload.status_code == 202
+    code = upload.json()["interview_code"]
+
+    summary_json = json.dumps(
+        {
+            "executive_summary": "Employee discussed compensation.",
+            "resignation_reasons": ["Better compensation"],
+            "salary_feedback": "Requested hike.",
+            "career_growth_feedback": "Not Discussed",
+            "work_environment": "Not Discussed",
+            "management_feedback": "Not Discussed",
+            "team_feedback": "Not Discussed",
+            "work_life_balance": "Not Discussed",
+            "training_development_feedback": "Not Discussed",
+            "employee_suggestions": [],
+            "positive_feedback": [],
+            "negative_feedback": ["Compensation lag"],
+            "areas_requiring_hr_attention": ["Salary review"],
+            "key_discussion_points": ["Compensation"],
+            "hr_action_items": ["Benchmark salary"],
+            "important_quotes": [],
+            "conflicting_or_unclear_statements": [],
+            "not_discussed": ["Team", "Management"],
+        }
+    )
+
+    class StubProc(FFmpegAudioProcessor):
+        def probe_audio(self, source_path: Path) -> AudioMetadata:
+            return AudioMetadata(2.0, 16000, 1, "pcm_s16le", source_path.stat().st_size)
+
+        def normalize_to_wav(self, source_path: Path, target_wav_path: Path, **kwargs) -> Path:
+            target_wav_path.parent.mkdir(parents=True, exist_ok=True)
+            target_wav_path.write_bytes(_make_wav_bytes())
+            return target_wav_path
+
+    class StubTeluguSTT(STTService):
+        provider_name = "faster_whisper"
+        model_name = "large-v3-turbo"
+
+        def capabilities(self) -> STTAdapterCapabilities:
+            return STTAdapterCapabilities("faster_whisper", "large-v3-turbo", True, "MIT", False, ["te"], "ok")
+
+        def get_supported_languages(self) -> list[str]:
+            return ["te"]
+
+        def load(self) -> None:
+            pass
+
+        def unload(self) -> None:
+            pass
+
+        def detect_language(self, audio_path: Path) -> tuple[str, float]:
+            return ("te", 0.95)
+
+        def transcribe(self, audio_path: Path, *, language: str | None = None) -> TranscriptionResult:
+            return TranscriptionResult(
+                "te",
+                0.95,
+                [TranscriptSegmentDTO(0.0, 2.0, "మెరుగైన జీతం కావాలి.", "te", 0.94)],
+                "faster_whisper",
+                "large-v3-turbo",
+            )
+
+    class BrokenImportTranslator(IndicTrans2Service):
+        model_name = "ai4bharat/indictrans2-indic-en-1B"
+
+        def translate_batch(self, texts, *, source_language: str, target_language: str = "en", batch_size: int = 8):
+            raise ImportError("cannot import name 'PreTrainedTokenizerBase' from 'transformers.tokenization_utils'")
+
+    stub_sum = OllamaSummarizer(
+        base_url="http://127.0.0.1:11434",
+        model_name="qwen3:14b",
+        transport=httpx.MockTransport(lambda _r: httpx.Response(200, json={"message": {"content": summary_json}})),
+    )
+
+    with db_session.SessionLocal() as db:
+        iv_row = db.query(ExitInterview).filter(ExitInterview.interview_code == code).one()
+        res = run_interview_ai_pipeline(
+            db,
+            iv_row.id,
+            audio_processor=StubProc(),
+            stt_service=StubTeluguSTT(),
+            diarizer=PyannoteDiarizer(hf_token=None),
+            translator=BrokenImportTranslator(),
+            summarizer=stub_sum,
+            enable_summarization=True,
+        )
+        assert res["status"] == "Processed"
+        assert res["translation"]["status"] == "Failed"
+        assert res["summary_status"] == "Completed"
+        tr_segs = client.get(f"/api/interviews/{code}/transcript", headers=hr_headers).json()["segments"]
+        assert len(tr_segs) == 1
+        assert tr_segs[0]["original_text"] == "మెరుగైన జీతం కావాలి."
+
+
 

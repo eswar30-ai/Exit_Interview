@@ -233,7 +233,8 @@ def translate_interview_segments(
                     )
                 )
                 translated_count += 1
-        except TranslationError as exc:
+        except (TranslationError, Exception) as exc:
+            logger.warning("Translation failed for language '%s' (retaining original transcript): %s", src_lang, exc)
             errors.append(str(exc))
 
     db.commit()
