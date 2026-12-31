@@ -273,5 +273,18 @@ def test_summarization_hr_review_approval_and_pdf_export(client: TestClient, mon
         assert len(analytics["improvement_actions"]) >= 1
         assert len(analytics["submission_trend"]) >= 1
         assert dash["recent_reports"][0]["approval_status"] == "Approved"
+
+        ev_resp = client.get(
+            "/api/dashboard/action-evidence",
+            params={"topic": "Compensation parity", "codes": code},
+            headers=hr_headers,
+        )
+        assert ev_resp.status_code == 200, ev_resp.text
+        ev_data = ev_resp.json()
+        assert len(ev_data["cases"]) == 1
+        assert ev_data["cases"][0]["interview_code"] == code
+        matched_segs = [seg for seg in ev_data["cases"][0]["segments"] if seg["is_match"]]
+        assert len(matched_segs) >= 1
+        assert "compensation" in matched_segs[0]["matched_terms"]
     finally:
         client.app.dependency_overrides.pop(get_summarizer_service, None)

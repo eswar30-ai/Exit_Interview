@@ -11,6 +11,7 @@ from app.database.base import utcnow
 from app.database.session import get_db
 from app.models.employee import Employee
 from app.models.interview import ExitInterview
+from app.models.nlp import AISummary, HRReview, TranscriptionJob
 from app.models.user import User
 from app.schemas.interview import (
     InterviewListResponse,
@@ -18,6 +19,8 @@ from app.schemas.interview import (
     InterviewPersonRef,
     InterviewUpdate,
     PRIORITY_LANGUAGES,
+    QueueItemOut,
+    QueueListResponse,
     RecordingSummaryOut,
 )
 
@@ -59,8 +62,19 @@ def next_interview_code(db: Session, year: int) -> str:
     return f"{prefix}{max_seq + 1:03d}"
 
 
-def build_interview_out(interview: ExitInterview) -> InterviewOut:
+def build_interview_out(
+    interview: ExitInterview,
+    *,
+    detected_language: str | None = None,
+    has_report: bool = False,
+    approval_status: str | None = None,
+) -> InterviewOut:
     """Serialize an ExitInterview ORM instance into `InterviewOut`."""
+    active_recs = [
+        RecordingSummaryOut.model_validate(r)
+        for r in interview.recordings
+        if r.deleted_at is None
+    ]
     return InterviewOut(
         id=interview.id,
         interview_code=interview.interview_code,
@@ -70,6 +84,11 @@ def build_interview_out(interview: ExitInterview) -> InterviewOut:
             email=interview.employee.email,
             code=interview.employee.employee_code,
             department=interview.employee.department.name if interview.employee.department else None,
+            business_unit=interview.employee.business_unit,
+            designation=interview.employee.designation,
+            reporting_manager=interview.employee.reporting_manager,
+            resignation_date=interview.employee.resignation_date,
+            last_working_day=interview.employee.last_working_day,
         ),
         interviewer=InterviewPersonRef(
             id=interview.interviewer.id,
@@ -79,22 +98,127 @@ def build_interview_out(interview: ExitInterview) -> InterviewOut:
         notes=interview.notes,
         status=interview.status,
         preferred_language=interview.preferred_language,
+        detected_language=detected_language,
         translate_to_english=interview.translate_to_english,
+        has_audio=len(active_recs) > 0,
+        has_report=has_report,
+        approval_status=approval_status,
         processed_at=interview.processed_at,
-        recordings=[
-            RecordingSummaryOut.model_validate(r)
-            for r in interview.recordings
-            if r.deleted_at is None
-        ],
+        recordings=active_recs,
         created_at=interview.created_at,
         updated_at=interview.updated_at,
     )
+
+
+def _load_interview_meta_maps(
+    db: Session, interview_ids: list[int]
+) -> tuple[dict[int, str | None], set[int], dict[int, str]]:
+    if not interview_ids:
+        return {}, set(), {}
+    jobs = db.scalars(
+        select(TranscriptionJob)
+        .where(TranscriptionJob.interview_id.in_(interview_ids))
+        .order_by(TranscriptionJob.id.desc())
+    ).all()
+    lang_map: dict[int, str | None] = {}
+    for job in jobs:
+        if job.interview_id not in lang_map:
+            lang_map[job.interview_id] = job.detected_language
+
+    sum_ids = set(
+        db.scalars(
+            select(AISummary.interview_id).where(
+                AISummary.interview_id.in_(interview_ids),
+                AISummary.status == "Completed",
+            )
+        ).all()
+    )
+    reviews = db.scalars(
+        select(HRReview).where(HRReview.interview_id.in_(interview_ids))
+    ).all()
+    approval_map = {rev.interview_id: rev.approval_status for rev in reviews}
+    return lang_map, sum_ids, approval_map
 
 
 @router.get("/languages")
 def list_supported_languages(_: User = Depends(get_current_user)) -> list[dict[str, str]]:
     """Return initial priority Indian languages and Auto-detect option."""
     return [{"code": k, "name": v} for k, v in PRIORITY_LANGUAGES.items()]
+
+
+@router.get("/interviews/queue", response_model=QueueListResponse)
+def list_audio_queue(
+    include_failed: bool = Query(default=True),
+    _: User = Depends(require_roles("admin", "hr")),
+    db: Session = Depends(get_db),
+) -> QueueListResponse:
+    """List audio files currently processing or waiting in the queue (HR-safe metadata only)."""
+    statuses = ["Processing", "Queued", "Pending"]
+    if include_failed:
+        statuses.append("Failed")
+
+    rows = (
+        db.scalars(
+            select(ExitInterview)
+            .options(
+                joinedload(ExitInterview.employee).joinedload(Employee.department),
+                joinedload(ExitInterview.recordings),
+            )
+            .where(
+                ExitInterview.deleted_at.is_(None),
+                ExitInterview.status.in_(statuses),
+            )
+            .order_by(ExitInterview.id.asc())
+        )
+        .unique()
+        .all()
+    )
+
+    lang_map, _, _ = _load_interview_meta_maps(db, [r.id for r in rows])
+    items: list[QueueItemOut] = []
+    waiting_pos = 1
+    active_count = 0
+    waiting_count = 0
+    failed_count = 0
+
+    for iv in rows:
+        pos = 0
+        if iv.status == "Processing":
+            active_count += 1
+            pos = 0
+        elif iv.status in {"Queued", "Pending"}:
+            waiting_count += 1
+            pos = waiting_pos
+            waiting_pos += 1
+        elif iv.status == "Failed":
+            failed_count += 1
+            pos = 0
+
+        items.append(
+            QueueItemOut(
+                interview_id=iv.id,
+                interview_code=iv.interview_code,
+                employee_code=iv.employee.employee_code,
+                employee_name=iv.employee.full_name,
+                department=iv.employee.department.name if iv.employee.department else "General",
+                designation=iv.employee.designation,
+                status=iv.status,
+                queue_position=pos,
+                preferred_language=iv.preferred_language,
+                detected_language=lang_map.get(iv.id),
+                has_audio=any(r.deleted_at is None for r in iv.recordings),
+                submitted_at=iv.created_at,
+            )
+        )
+
+    # Order UI items: Processing first, then Queued/Pending ascending, then Failed newest
+    items.sort(key=lambda x: (0 if x.status == "Processing" else (1 if x.status in {"Queued", "Pending"} else 2), x.queue_position, x.interview_id))
+    return QueueListResponse(
+        items=items,
+        active_count=active_count,
+        waiting_count=waiting_count,
+        failed_count=failed_count,
+    )
 
 
 @router.get("/interviews", response_model=InterviewListResponse)
@@ -142,8 +266,17 @@ def list_interviews(
         .all()
     )
 
+    lang_map, sum_ids, approval_map = _load_interview_meta_maps(db, [row.id for row in rows])
     return InterviewListResponse(
-        items=[build_interview_out(row) for row in rows],
+        items=[
+            build_interview_out(
+                row,
+                detected_language=lang_map.get(row.id),
+                has_report=row.id in sum_ids,
+                approval_status=approval_map.get(row.id) or ("Draft" if row.id in sum_ids else None),
+            )
+            for row in rows
+        ],
         total=total,
         page=page,
         page_size=page_size,
@@ -157,7 +290,14 @@ def get_interview(
     db: Session = Depends(get_db),
 ) -> InterviewOut:
     """Get full exit interview details by ID or interview code."""
-    return build_interview_out(resolve_interview_or_404(db, interview_ref))
+    iv = resolve_interview_or_404(db, interview_ref)
+    lang_map, sum_ids, approval_map = _load_interview_meta_maps(db, [iv.id])
+    return build_interview_out(
+        iv,
+        detected_language=lang_map.get(iv.id),
+        has_report=iv.id in sum_ids,
+        approval_status=approval_map.get(iv.id) or ("Draft" if iv.id in sum_ids else None),
+    )
 
 
 @router.put("/interviews/{interview_ref}", response_model=InterviewOut)

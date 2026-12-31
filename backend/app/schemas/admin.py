@@ -7,6 +7,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
+from app.database.base import OptionalUTCDatetime, UTCDatetime
 from app.schemas.auth import RoleOut
 
 
@@ -32,8 +33,8 @@ class UserOut(BaseModel):
     email: EmailStr
     full_name: str
     is_active: bool
-    last_login_at: datetime | None = None
-    created_at: datetime
+    last_login_at: OptionalUTCDatetime = None
+    created_at: UTCDatetime
     role: RoleOut
 
 
@@ -48,7 +49,7 @@ class AuditLogOut(BaseModel):
     resource_id: str | None
     details_json: dict[str, Any]
     ip_address: str | None
-    created_at: datetime
+    created_at: UTCDatetime
 
 
 class AuditLogListResponse(BaseModel):
@@ -61,6 +62,7 @@ class AuditLogListResponse(BaseModel):
 class PlatformSettingsOut(BaseModel):
     company_name: str
     app_env: str
+    app_timezone: str
     stt_provider: str
     stt_model_name: str
     translation_enabled: bool
@@ -69,6 +71,10 @@ class PlatformSettingsOut(BaseModel):
     gpu_serial_queue: bool
     recording_retention_days: int
     max_audio_upload_mb: int
+    groq_primary_configured: bool = False
+    groq_fallback_configured: bool = False
+    groq_model_1: str = ""
+    groq_model_2: str = ""
 
 
 class PlatformSettingsUpdate(BaseModel):

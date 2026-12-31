@@ -7,6 +7,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.database.base import OptionalUTCDatetime, UTCDatetime
 from app.schemas.transcript import TranscriptSegmentOut
 
 
@@ -65,14 +66,14 @@ class SummaryResponse(BaseModel):
     model_name: str
     status: str
     attempt_count: int
-    generated_at: datetime | None = None
+    generated_at: OptionalUTCDatetime = None
     ai_summary: ExitInterviewSummaryData
     effective_summary: ExitInterviewSummaryData
     formatted_summary: str = ""
     hr_observations: str | None = None
     hr_corrections: str | None = None
     approval_status: str = "Draft"
-    approved_at: datetime | None = None
+    approved_at: OptionalUTCDatetime = None
 
 
 class SummaryReviewUpdate(BaseModel):
@@ -106,8 +107,8 @@ class ReportInterviewInfo(BaseModel):
     interview_id: int
     interview_code: str
     reviewer_owner: str
-    submitted_at: datetime
-    processed_at: datetime | None = None
+    submitted_at: UTCDatetime
+    processed_at: OptionalUTCDatetime = None
     preferred_language: str | None = None
     detected_language: str | None = None
     status: str
@@ -125,5 +126,5 @@ class FullInterviewReportResponse(BaseModel):
     hr_observations: str | None = None
     hr_corrections: str | None = None
     approval_status: str = "Draft"
-    approved_at: datetime | None = None
+    approved_at: OptionalUTCDatetime = None
     reviewer_name: str | None = None

@@ -47,6 +47,7 @@ def _load_platform_settings() -> PlatformSettingsOut:
     return PlatformSettingsOut(
         company_name=str(overrides.get("company_name") or "Enterprise HR"),
         app_env=env_settings.APP_ENV,
+        app_timezone=env_settings.APP_TIMEZONE,
         stt_provider=str(overrides.get("stt_provider") or env_settings.STT_PROVIDER),
         stt_model_name=env_settings.STT_MODEL_NAME,
         translation_enabled=bool(
@@ -59,6 +60,10 @@ def _load_platform_settings() -> PlatformSettingsOut:
             overrides.get("recording_retention_days", env_settings.RECORDING_RETENTION_DAYS)
         ),
         max_audio_upload_mb=env_settings.MAX_AUDIO_UPLOAD_MB,
+        groq_primary_configured=bool((env_settings.GROQ_API_KEY_1 or "").strip()),
+        groq_fallback_configured=bool((env_settings.GROQ_API_KEY_2 or "").strip()),
+        groq_model_1=env_settings.GROQ_MODEL_1,
+        groq_model_2=env_settings.GROQ_MODEL_2,
     )
 
 
@@ -254,9 +259,9 @@ def list_audit_logs(
 
 @router.get("/settings", response_model=PlatformSettingsOut)
 def get_platform_settings(
-    _: User = Depends(require_roles("admin", "hr")),
+    _: User = Depends(require_roles("admin")),
 ) -> PlatformSettingsOut:
-    """Return non-secret AI, recording, and retention configuration."""
+    """Return non-secret AI, recording, and retention diagnostics (admin only)."""
     return _load_platform_settings()
 
 

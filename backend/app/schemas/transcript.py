@@ -6,6 +6,8 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.database.base import UTCDatetime
+
 SPEAKER_LABEL_PATTERN = r"^(HR|EMPLOYEE|UNKNOWN|SPEAKER_\d{2})$"
 
 
@@ -33,7 +35,7 @@ class TranscriptSegmentOut(BaseModel):
     translated_text: str | None = None
     confidence: float | None = None
     is_edited: bool
-    updated_at: datetime
+    updated_at: UTCDatetime
 
 
 class TranscriptSegmentUpdate(BaseModel):

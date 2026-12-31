@@ -7,6 +7,8 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
+from app.database.base import OptionalUTCDatetime, UTCDatetime
+
 
 class LoginRequest(BaseModel):
     email: EmailStr
@@ -29,14 +31,14 @@ class UserMeResponse(BaseModel):
     email: EmailStr
     full_name: str
     is_active: bool
-    last_login_at: datetime | None = None
+    last_login_at: OptionalUTCDatetime = None
     role: RoleOut
 
 
 class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
-    expires_at: datetime
+    expires_at: UTCDatetime
     user: UserMeResponse
 
 

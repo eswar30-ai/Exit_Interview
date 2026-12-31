@@ -153,6 +153,7 @@ def test_rbac_user_management_and_settings_do_not_expose_secrets(client: TestCli
         "role_name": "interviewer",
     }
     assert client.post("/api/users", json=new_user, headers=_auth_headers(hr_token)).status_code == 403
+    assert client.get("/api/settings", headers=_auth_headers(hr_token)).status_code == 403
     assert client.put("/api/settings", json={"recording_retention_days": 60}, headers=_auth_headers(hr_token)).status_code == 403
 
     # Admin creates interviewer user and updates settings

@@ -60,10 +60,24 @@ def test_security_headers_sqli_protection_and_frontend_secret_isolation(client: 
     assert client.get(f"/api/audit-logs?search={sqli}", headers=hr_headers).status_code == 200
 
     frontend_root = Path(__file__).resolve().parents[2] / "frontend"
+    hr_ui_files = {
+        "index.html",
+        "app.js",
+        "login.js",
+        "dashboard.js",
+        "interviews.js",
+        "queue.js",
+        "chatbot.js",
+    }
     for asset in list(frontend_root.rglob("*.js")) + list(frontend_root.rglob("*.html")):
         content = asset.read_text(encoding="utf-8")
         assert "TEAM_INTAKE_API_KEY" not in content
         assert "SECRET_KEY" not in content
+        assert "GROQ_API_KEY" not in content
+        if asset.name in hr_ui_files:
+            low = content.lower()
+            for forbidden in ("local gpu", "local ai", "qwen3", "fasterwhisper", "sravaani", "indictrans2", "celery_task_id"):
+                assert forbidden not in low, f"Forbidden technical detail '{forbidden}' leaked into {asset.name}"
 
 
 def test_full_audio_intake_e2e_and_cross_role_rbac(client: TestClient, monkeypatch) -> None:
@@ -221,8 +235,80 @@ def test_full_audio_intake_e2e_and_cross_role_rbac(client: TestClient, monkeypat
         pdf = client.get(f"/api/interviews/{code}/report/pdf", headers=hr_headers)
         assert pdf.status_code == 200
         assert pdf.content.startswith(b"%PDF-")
+
+        # Single-interview rule: no artificial 50/50% or sentiment gauge fabricated for 1 summary
+        single_analytics = client.get("/api/dashboard/analytics", headers=hr_headers).json()
+        assert single_analytics["has_cohort_proportions"] is False
+        assert single_analytics["has_sentiment_scores"] is False
+        assert single_analytics["kpis"]["overall_pulse_score"] is None
+        assert single_analytics["resignation_drivers"][0]["share_pct"] is None
     finally:
         client.app.dependency_overrides.pop(get_intake_stt_service, None)
         client.app.dependency_overrides.pop(get_intake_translator, None)
         client.app.dependency_overrides.pop(get_intake_summarizer, None)
         get_settings.cache_clear()
+
+
+def test_timezone_queue_filters_and_groq_dual_key_fallback(client: TestClient, monkeypatch) -> None:
+    from datetime import datetime
+    from app.api.assistant import get_groq_assistant
+    from app.database.base import ensure_utc, to_app_timezone
+    from app.services.assistant.groq_assistant import GroqAssistantService
+
+    # 1. Naive UTC datetime (as returned by MySQL DATETIME) normalizes to +05:30 Asia/Kolkata
+    naive_utc = datetime(2026, 12, 30, 10, 0, 0)
+    aware_utc = ensure_utc(naive_utc)
+    assert aware_utc is not None and aware_utc.utcoffset().total_seconds() == 0
+    ist_dt = to_app_timezone(naive_utc, "Asia/Kolkata")
+    assert ist_dt.hour == 15 and ist_dt.minute == 30
+
+    hr_headers = _headers(_login(client, "hr@company.com", "HrPass!12345"))
+
+    # 2. Queue endpoint lists pending/queued/processing items cleanly with NO tokens or task IDs
+    q_resp = client.get("/api/interviews/queue", headers=hr_headers)
+    assert q_resp.status_code == 200
+    assert "items" in q_resp.json()
+    q_raw = q_resp.text
+    assert "intake_token" not in q_raw
+    assert "celery_task_id" not in q_raw
+
+    # 3. Groq Dual-Key / Dual-Model fallback test (Key 1 returns 429 -> Key 2 succeeds)
+    calls: list[tuple[str, str]] = []
+
+    def mock_groq_transport(request: httpx.Request) -> httpx.Response:
+        auth = request.headers.get("Authorization", "")
+        payload = json.loads(request.content.decode("utf-8"))
+        calls.append((auth, payload["model"]))
+        if "key-primary" in auth:
+            return httpx.Response(429, json={"error": {"message": "Rate limit exceeded"}})
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": "- Compensation & Benefits is the top exit driver."}}]},
+        )
+
+    fallback_service = GroqAssistantService(
+        api_key_1="gsk_test_key-primary",
+        model_1="llama-3.3-70b-versatile",
+        api_key_2="gsk_test_key-secondary",
+        model_2="llama-3.1-8b-instant",
+        transport=httpx.MockTransport(mock_groq_transport),
+    )
+    client.app.dependency_overrides[get_groq_assistant] = lambda: fallback_service
+    try:
+        chat_res = client.post(
+            "/api/assistant/chat",
+            headers=hr_headers,
+            json={"message": "Why are employees leaving?"},
+        )
+        assert chat_res.status_code == 200, chat_res.text
+        body = chat_res.json()
+        assert "Compensation" in body["reply"]
+        # Ensure API keys and model names are NEVER exposed in HR response
+        assert "gsk_" not in chat_res.text
+        assert "llama-" not in chat_res.text
+        assert calls == [
+            ("Bearer gsk_test_key-primary", "llama-3.3-70b-versatile"),
+            ("Bearer gsk_test_key-secondary", "llama-3.1-8b-instant"),
+        ]
+    finally:
+        client.app.dependency_overrides.pop(get_groq_assistant, None)

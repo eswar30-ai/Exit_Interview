@@ -25,6 +25,7 @@ class Settings(BaseSettings):
 
     APP_NAME: str = "Exit Interview Management Platform"
     APP_ENV: str = "development"
+    APP_TIMEZONE: str = "Asia/Kolkata"
     DEBUG: bool = False
 
     SECRET_KEY: str = "dev-insecure-change-in-production-32bytes-minimum"
@@ -68,6 +69,12 @@ class Settings(BaseSettings):
     INDICTRANS2_MODEL: str = "ai4bharat/indictrans2-indic-en-1B"
     OLLAMA_BASE_URL: str = "http://127.0.0.1:11434"
     OLLAMA_MODEL: str = "qwen3:14b"
+
+    GROQ_API_BASE_URL: str = "https://api.groq.com/openai/v1"
+    GROQ_API_KEY_1: str | None = None
+    GROQ_MODEL_1: str = "llama-3.3-70b-versatile"
+    GROQ_API_KEY_2: str | None = None
+    GROQ_MODEL_2: str = "llama-3.1-8b-instant"
 
     SEED_ADMIN_EMAIL: str = "admin@company.com"
     SEED_ADMIN_PASSWORD: str = "ChangeMe!12345"

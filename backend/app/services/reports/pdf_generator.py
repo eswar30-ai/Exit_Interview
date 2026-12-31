@@ -15,6 +15,8 @@ from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
+from app.core.config import get_settings
+from app.database.base import to_app_timezone, utcnow
 from app.schemas.report import FullInterviewReportResponse
 
 NAVY = colors.HexColor("#0F172A")
@@ -116,7 +118,10 @@ def generate_exit_interview_pdf(
 
     story: list = []
 
-    generated_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    tz_name = get_settings().APP_TIMEZONE
+    local_now = to_app_timezone(utcnow(), tz_name)
+    tz_abbr = local_now.tzname() or tz_name
+    generated_at = local_now.strftime(f"%Y-%m-%d %H:%M {tz_abbr}")
     header_table = Table(
         [
             [
@@ -146,12 +151,18 @@ def generate_exit_interview_pdf(
     # Employee & Interview Metadata Grid
     emp = report.employee
     iv = report.interview
+    def _fmt_local(dt: datetime | None) -> str:
+        if dt is None:
+            return "Pending"
+        loc = to_app_timezone(dt, tz_name)
+        return loc.strftime(f"%Y-%m-%d %H:%M {loc.tzname() or tz_abbr}")
+
     meta_rows = [
         ["Employee ID", _safe(emp.employee_code), "Interview Code", _safe(iv.interview_code)],
         ["Employee Name", _safe(emp.full_name), "Assigned HR", _safe(iv.reviewer_owner)],
         ["Business Unit (BU)", _safe(emp.business_unit), "CTC", _safe(emp.ctc)],
-        ["Department", _safe(emp.department), "Submitted At", _safe(iv.submitted_at.strftime("%Y-%m-%d %H:%M UTC"))],
-        ["Designation", _safe(emp.designation), "Processed At", _safe(iv.processed_at.strftime("%Y-%m-%d %H:%M UTC")) if iv.processed_at else "Pending"],
+        ["Department", _safe(emp.department), "Submitted At", _fmt_local(iv.submitted_at)],
+        ["Designation", _safe(emp.designation), "Processed At", _fmt_local(iv.processed_at)],
         ["Reporting Manager", _safe(emp.reporting_manager), "Language", _safe(iv.detected_language or iv.preferred_language or "Auto")],
         ["Date of Joining", _safe(emp.date_of_joining), "Resignation Date", _safe(emp.resignation_date)],
         ["Last Working Day", _safe(emp.last_working_day), "Approval Status", _safe(report.approval_status)],

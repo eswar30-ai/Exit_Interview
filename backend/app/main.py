@@ -10,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.api import admin, auth, dashboard, employees, intake, interviews, recordings, reports, transcripts
+from app.api import admin, assistant, auth, dashboard, employees, intake, interviews, recordings, reports, transcripts
 from app.core.config import get_settings
 from app.database.base import Base
 from app.database.seed import seed_initial_data
@@ -75,6 +75,7 @@ def create_app() -> FastAPI:
     api_router.include_router(transcripts.router)
     api_router.include_router(reports.router)
     api_router.include_router(intake.router)
+    api_router.include_router(assistant.router)
     api_router.include_router(admin.router)
 
     @api_router.get("/health", tags=["Health"])
