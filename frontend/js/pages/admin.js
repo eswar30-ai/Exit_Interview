@@ -196,8 +196,16 @@ export async function renderSettingsPage(container, { user }) {
           <input class="input" value="${s.max_audio_upload_mb} MB" disabled />
         </div>
         <div class="form-field full">
-          <label>Local GPU Queue &amp; Models</label>
-          <input class="input" value="Serialized 16 GB VRAM · ${escapeHtml(s.ollama_model)} · ${escapeHtml(s.indictrans2_model)}" disabled />
+          <label>System Diagnostics (Administrator Only)</label>
+          <input class="input" value="Timezone: ${escapeHtml(s.app_timezone || "Asia/Kolkata")} · Summarization: ${escapeHtml(s.ollama_model)} · Translation: ${escapeHtml(s.indictrans2_model)} · Queue: ${s.gpu_serial_queue ? "Serialized" : "Standard"}" disabled />
+        </div>
+        <div class="form-field">
+          <label>HR Assistant Primary Key (${escapeHtml(s.groq_model_1 || "Primary")})</label>
+          <input class="input" value="${s.groq_primary_configured ? "Configured" : "Not Configured"}" disabled />
+        </div>
+        <div class="form-field">
+          <label>HR Assistant Fallback Key (${escapeHtml(s.groq_model_2 || "Fallback")})</label>
+          <input class="input" value="${s.groq_fallback_configured ? "Configured" : "Not Configured"}" disabled />
         </div>
         <div class="form-field full">
           <label style="display:flex;align-items:center;gap:8px;cursor:pointer">

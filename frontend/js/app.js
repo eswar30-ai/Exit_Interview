@@ -1,33 +1,70 @@
 /**
- * Role-scoped SPA shell:
- * - HR Manager (`hr`): Executive Dashboard ONLY (no sidebar, no search bar, no web audio upload).
- * - System Administrator (`admin`): Dashboard, HR User Access, Settings, and Audit Logs.
- * - Includes Change Password modal for all authenticated users.
+ * ExitPulse HR Application Shell:
+ * - Clean sidebar matching reference design: Dashboard, Exit Interviews, Queue (plus Admin pages for sole admin)
+ * - Global search bar, Queue/Review Notification bell, Profile popover with Change Password
+ * - Strictly removes technical runtime/model/token strings from HR views
+ * - Mounts animated Groq-powered ExitPulse Assistant widget
  */
 
 import { apiFetch, getStoredToken, setStoredToken, setUnauthorizedHandler } from "./services/api.js";
+import { mountChatbot, unmountChatbot } from "./components/chatbot.js";
 import { openModal, renderIcons, showToast } from "./components/ui.js";
-import { escapeHtml } from "./utils/format.js";
+import { escapeHtml, formatDateTime, statusBadge } from "./utils/format.js";
 import { renderLoginPage } from "./pages/login.js";
 import { renderDashboardPage } from "./pages/dashboard.js";
+import { renderInterviewsPage } from "./pages/interviews.js";
+import { renderQueuePage } from "./pages/queue.js";
 import {
   renderAuditLogsPage,
   renderSettingsPage,
   renderUsersPage,
 } from "./pages/admin.js";
 
-const ADMIN_NAV_ITEMS = [
-  { id: "dashboard", label: "Dashboard", icon: "layout-dashboard", section: "Analytics" },
+const HR_NAV_ITEMS = [
+  { id: "dashboard", label: "Dashboard", icon: "layout-dashboard", section: "Workspace" },
+  { id: "interviews", label: "Exit Interviews", icon: "message-square-text", section: "Workspace" },
+  { id: "queue", label: "Queue", icon: "clock", section: "Workspace" },
+];
+
+const ADMIN_EXTRA_ITEMS = [
   { id: "users", label: "HR User Access", icon: "user-cog", section: "Administration" },
   { id: "settings", label: "Settings", icon: "sliders-horizontal", section: "Administration" },
   { id: "audit", label: "Audit Logs", icon: "shield", section: "Administration" },
 ];
+
+const PAGE_HEADERS = {
+  dashboard: {
+    title: "Exit Interview Intelligence",
+    subtitle: "Analyze exit interviews, uncover trends, and drive retention actions",
+  },
+  interviews: {
+    title: "Exit Interviews",
+    subtitle: "Browse interview records, listen to audio, and review transcripts and summaries",
+  },
+  queue: {
+    title: "Processing Queue",
+    subtitle: "Monitor audio files currently analyzing or waiting in sequence",
+  },
+  users: {
+    title: "HR User Access",
+    subtitle: "Manage authorized HR Manager access",
+  },
+  settings: {
+    title: "Platform Settings",
+    subtitle: "Administrator runtime, retention, and assistant configuration",
+  },
+  audit: {
+    title: "Audit Logs",
+    subtitle: "Security and activity trail",
+  },
+};
 
 const appState = {
   user: null,
   route: "dashboard",
   routeParams: {},
   shellEntered: false,
+  globalSearch: "",
 };
 
 const rootEl = document.getElementById("app-root");
@@ -44,12 +81,13 @@ function isSystemAdmin(user) {
   return user?.role?.name === "admin";
 }
 
+function allowedNavItems(user) {
+  return isSystemAdmin(user) ? [...HR_NAV_ITEMS, ...ADMIN_EXTRA_ITEMS] : HR_NAV_ITEMS;
+}
+
 function navigate(route, params = {}) {
-  if (!isSystemAdmin(appState.user)) {
-    appState.route = "dashboard";
-  } else {
-    appState.route = ADMIN_NAV_ITEMS.some((n) => n.id === route) ? route : "dashboard";
-  }
+  const items = allowedNavItems(appState.user);
+  appState.route = items.some((n) => n.id === route) ? route : "dashboard";
   appState.routeParams = params;
   renderShell();
 }
@@ -128,6 +166,7 @@ async function handleLogout() {
   } catch {
     // Ignore logout network error when clearing client session
   }
+  unmountChatbot();
   setStoredToken(null);
   appState.user = null;
   appState.shellEntered = false;
@@ -137,6 +176,7 @@ async function handleLogout() {
 function renderShell() {
   const user = appState.user;
   if (!user) {
+    unmountChatbot();
     appState.shellEntered = false;
     renderLoginPage(rootEl, (loggedInUser) => {
       appState.user = loggedInUser;
@@ -148,83 +188,75 @@ function renderShell() {
   }
 
   const adminMode = isSystemAdmin(user);
-  if (!adminMode) {
+  const navItems = allowedNavItems(user);
+  if (!navItems.some((n) => n.id === appState.route)) {
     appState.route = "dashboard";
   }
+
   const animateShell = !appState.shellEntered;
   appState.shellEntered = true;
+  const hdr = PAGE_HEADERS[appState.route] || PAGE_HEADERS.dashboard;
+  const sections = adminMode ? ["Workspace", "Administration"] : ["Workspace"];
 
-  let sidebarHtml = "";
-  if (adminMode) {
-    const sections = ["Analytics", "Administration"];
-    const navHtml = sections
-      .map((sec) => {
-        const items = ADMIN_NAV_ITEMS.filter((i) => i.section === sec);
-        return `
-          <div class="nav-section-label">${sec}</div>
-          ${items
-            .map(
-              (item) => `
-              <button type="button" class="nav-item ${appState.route === item.id ? "active" : ""}" data-route="${item.id}">
-                <span class="nav-item-left">
-                  <i data-lucide="${item.icon}" width="16" height="16"></i>
-                  <span>${escapeHtml(item.label)}</span>
-                </span>
-              </button>`
-            )
-            .join("")}
-        `;
-      })
-      .join("");
-
-    sidebarHtml = `
-      <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
-      <aside class="sidebar" id="sidebar">
-        <div class="sidebar-header">
-          <img src="/assets/logo.svg" alt="Logo" />
-          <div>
-            <div class="sidebar-title">ExitPulse HR</div>
-            <div class="sidebar-subtitle">System Administration</div>
-          </div>
-        </div>
-        <nav class="sidebar-nav" aria-label="Main navigation">${navHtml}</nav>
-        <div class="sidebar-footer">
-          <div style="font-weight:600;color:var(--text-secondary)">Private On-Premise Server</div>
-          <div>Local AI processing enabled</div>
-        </div>
-      </aside>
-    `;
-  }
+  const navHtml = sections
+    .map((sec) => {
+      const items = navItems.filter((i) => i.section === sec);
+      return `
+        ${adminMode ? `<div class="nav-section-label">${sec}</div>` : ""}
+        ${items
+          .map(
+            (item) => `
+            <button type="button" class="nav-item ${appState.route === item.id ? "active" : ""}" data-route="${item.id}">
+              <span class="nav-item-left">
+                <i data-lucide="${item.icon}" width="17" height="17"></i>
+                <span>${escapeHtml(item.label)}</span>
+              </span>
+            </button>`
+          )
+          .join("")}
+      `;
+    })
+    .join("");
 
   rootEl.innerHTML = `
     <div class="app-shell ${animateShell ? "shell-enter" : ""}">
-      ${sidebarHtml}
+      <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+      <aside class="sidebar" id="sidebar">
+        <div class="sidebar-header">
+          <img src="/assets/logo.svg" alt="ExitPulse HR" />
+          <div class="sidebar-title">ExitPulse HR</div>
+        </div>
+        <nav class="sidebar-nav" aria-label="Main navigation">${navHtml}</nav>
+      </aside>
 
-      <div class="main-area ${adminMode ? "" : "no-sidebar"}">
+      <div class="main-area">
         <header class="topbar">
           <div class="topbar-left">
-            ${
-              adminMode
-                ? `<button type="button" class="icon-btn mobile-menu-btn" id="mobile-menu-btn" aria-label="Toggle navigation">
-                    <i data-lucide="menu" width="17" height="17"></i>
-                  </button>`
-                : ""
-            }
-            <div class="topbar-brand">
-              ${!adminMode ? `<img src="/assets/logo.svg" alt="ExitPulse HR" />` : ""}
-              <div>
-                <div class="topbar-brand-title">${adminMode ? "ExitPulse HR · Admin" : "ExitPulse HR"}</div>
-                <div class="topbar-brand-sub">${adminMode ? "System Administrator" : "Exit Interview Insights"}</div>
-              </div>
+            <button type="button" class="icon-btn mobile-menu-btn" id="mobile-menu-btn" aria-label="Toggle navigation">
+              <i data-lucide="menu" width="18" height="18"></i>
+            </button>
+            <div class="topbar-heading">
+              <h1>${escapeHtml(hdr.title)}</h1>
+              <p>${escapeHtml(hdr.subtitle)}</p>
             </div>
           </div>
 
           <div class="topbar-right">
+            <form class="topbar-search" id="global-search-form" role="search">
+              <i data-lucide="search" width="15" height="15"></i>
+              <input id="global-search-input" placeholder="Search by Interview ID, Employee ID, Name..." value="${escapeHtml(appState.globalSearch)}" />
+            </form>
+
+            <button type="button" class="icon-btn" id="notif-btn" aria-label="Notifications">
+              <i data-lucide="bell" width="17" height="17"></i>
+              <span class="dot-indicator" id="notif-dot" hidden></span>
+            </button>
+
             <button type="button" class="profile-btn" id="profile-btn" aria-expanded="false">
               <span class="avatar">${escapeHtml(initials(user.full_name))}</span>
               <span class="profile-meta">
                 <div class="profile-name">${escapeHtml(user.full_name)}</div>
-                <div class="profile-role">${adminMode ? "System Admin" : "HR Manager"}</div>
+                <div class="profile-role">${adminMode ? "System Administrator" : "HR Manager"}</div>
               </span>
               <i data-lucide="chevron-down" width="14" height="14"></i>
             </button>
@@ -238,29 +270,88 @@ function renderShell() {
   `;
 
   renderIcons();
+  mountChatbot();
 
-  if (adminMode) {
-    const sidebar = rootEl.querySelector("#sidebar");
-    const sidebarBackdrop = rootEl.querySelector("#sidebar-backdrop");
-    const closeDrawer = () => {
-      sidebar?.classList.remove("open");
-      sidebarBackdrop?.classList.remove("open");
-    };
-    rootEl.querySelector("#mobile-menu-btn")?.addEventListener("click", () => {
-      sidebar?.classList.toggle("open");
-      sidebarBackdrop?.classList.toggle("open");
-    });
-    sidebarBackdrop?.addEventListener("click", closeDrawer);
+  const sidebar = rootEl.querySelector("#sidebar");
+  const sidebarBackdrop = rootEl.querySelector("#sidebar-backdrop");
+  const closeDrawer = () => {
+    sidebar?.classList.remove("open");
+    sidebarBackdrop?.classList.remove("open");
+  };
+  rootEl.querySelector("#mobile-menu-btn")?.addEventListener("click", () => {
+    sidebar?.classList.toggle("open");
+    sidebarBackdrop?.classList.toggle("open");
+  });
+  sidebarBackdrop?.addEventListener("click", closeDrawer);
 
-    rootEl.querySelectorAll("[data-route]").forEach((btn) =>
-      btn.addEventListener("click", () => {
-        closeDrawer();
-        navigate(btn.dataset.route);
-      })
-    );
-  }
+  rootEl.querySelectorAll("[data-route]").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      closeDrawer();
+      navigate(btn.dataset.route);
+    })
+  );
+
+  rootEl.querySelector("#global-search-form")?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    appState.globalSearch = rootEl.querySelector("#global-search-input").value.trim();
+    navigate("interviews", { initialSearch: appState.globalSearch });
+  });
 
   const popover = rootEl.querySelector("#topbar-popover");
+
+  // Quietly check queue notifications dot
+  apiFetch("/interviews/queue")
+    .then((q) => {
+      const dot = rootEl.querySelector("#notif-dot");
+      if (dot && (q.active_count + q.waiting_count + q.failed_count > 0)) {
+        dot.hidden = false;
+      }
+    })
+    .catch(() => {});
+
+  rootEl.querySelector("#notif-btn").addEventListener("click", async (e) => {
+    e.stopPropagation();
+    const isSame = popover.dataset.mode === "notif" && !popover.hidden;
+    if (isSame) {
+      popover.hidden = true;
+      return;
+    }
+    popover.dataset.mode = "notif";
+    popover.innerHTML = `<div class="popover-header"><strong>Queue Updates</strong></div><div style="padding:10px" class="muted">Checking...</div>`;
+    popover.hidden = false;
+    try {
+      const q = await apiFetch("/interviews/queue");
+      if (!q.items.length) {
+        popover.innerHTML = `<div class="popover-header"><strong>Notifications</strong></div><div style="padding:10px;font-size:12.5px" class="muted">No interviews currently waiting in queue.</div>`;
+      } else {
+        popover.innerHTML = `
+          <div class="popover-header"><strong>Queue Status (${q.items.length})</strong></div>
+          ${q.items
+            .slice(0, 5)
+            .map(
+              (item) => `
+              <button type="button" class="popover-item" data-jump-q>
+                <div style="flex:1;min-width:0">
+                  <div style="font-weight:600">${escapeHtml(item.interview_code)} · ${escapeHtml(item.employee_name)}</div>
+                  <div class="muted" style="font-size:11.5px">${formatDateTime(item.submitted_at)}</div>
+                </div>
+                ${statusBadge(item.status)}
+              </button>`
+            )
+            .join("")}
+        `;
+        popover.querySelectorAll("[data-jump-q]").forEach((b) =>
+          b.addEventListener("click", () => {
+            popover.hidden = true;
+            navigate("queue");
+          })
+        );
+      }
+    } catch {
+      popover.innerHTML = `<div style="padding:10px" class="muted">Unable to load notifications.</div>`;
+    }
+  });
+
   rootEl.querySelector("#profile-btn").addEventListener("click", (e) => {
     e.stopPropagation();
     const isSame = popover.dataset.mode === "profile" && !popover.hidden;
@@ -309,25 +400,29 @@ function renderShell() {
 
 function renderCurrentPage() {
   const target = rootEl.querySelector("#page-content");
-  const ctx = { user: appState.user, navigate };
-
-  if (!isSystemAdmin(appState.user)) {
-    renderDashboardPage(target, ctx);
-    return;
-  }
+  const ctx = { user: appState.user, navigate, ...appState.routeParams };
 
   switch (appState.route) {
     case "dashboard":
       renderDashboardPage(target, ctx);
       break;
+    case "interviews":
+      renderInterviewsPage(target, ctx);
+      break;
+    case "queue":
+      renderQueuePage(target, ctx);
+      break;
     case "users":
-      renderUsersPage(target, ctx);
+      if (isSystemAdmin(appState.user)) renderUsersPage(target, ctx);
+      else renderDashboardPage(target, ctx);
       break;
     case "settings":
-      renderSettingsPage(target, ctx);
+      if (isSystemAdmin(appState.user)) renderSettingsPage(target, ctx);
+      else renderDashboardPage(target, ctx);
       break;
     case "audit":
-      renderAuditLogsPage(target);
+      if (isSystemAdmin(appState.user)) renderAuditLogsPage(target);
+      else renderDashboardPage(target, ctx);
       break;
     default:
       renderDashboardPage(target, ctx);

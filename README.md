@@ -141,3 +141,7 @@ Run `scripts/clean_for_deployment.ps1` (Windows) or `scripts/clean_for_deploymen
 3. **Configure Nginx HTTPS** using `deployment/nginx/exit-interview.conf` and `certbot --nginx`.
 4. **Enable systemd services** (`exit-interview-api`, `exit-interview-worker` with `--concurrency=1`, `exit-interview-beat`) or run `docker compose up -d --build`.
 5. **Backup & Restore:** Use `scripts/backup.sh` and `scripts/restore.sh`.
+
+
+
+sudo restart in server: sudo systemctl restart exit-interview-beat.service, sudo systemctl restart exit-interview-worker.service, sudo systemctl restart exit-interview-api.service
